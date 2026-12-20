@@ -25,19 +25,19 @@ export class SchemaError extends ApiError {
     }
 }
 
-let cachedBundle = null;
+const cachedBundles = new Map();
 
 /** @internal test helper */
 export function clearMacroBundleCache() {
-    cachedBundle = null;
+    cachedBundles.clear();
 }
 
-export async function loadMacroBundle() {
-    if (cachedBundle) return cachedBundle;
+export async function loadMacroBundle(file = 'macro.json') {
+    if (cachedBundles.has(file)) return cachedBundles.get(file);
 
     const base = import.meta.env.BASE_URL || '/';
-    const url = `${base}data/macro.json?_cb=${Date.now()}`;
-    console.log('[ApiClient] Loading macro.json...');
+    const url = `${base}data/${file}?_cb=${Date.now()}`;
+    console.log(`[ApiClient] Loading ${file}...`);
 
     const response = await fetch(url);
     if (!response.ok) {
@@ -46,15 +46,15 @@ export async function loadMacroBundle() {
 
     const contentType = response.headers.get('content-type') || '';
     if (contentType.includes('text/html')) {
-        throw new ApiError('macro.json missing from deploy (got HTML). Run npm run data before build.', response.status, 'MISSING_DATA');
+        throw new ApiError(`${file} missing from deploy (got HTML). Run npm run data before build.`, response.status, 'MISSING_DATA');
     }
 
     const json = await response.json();
     if (!json?.series || typeof json.series !== 'object') {
-        throw new SchemaError('Malformed macro.json');
+        throw new SchemaError(`Malformed ${file}`);
     }
 
-    cachedBundle = json;
-    console.log(`[ApiClient] Bundle from ${json.generatedAt || 'unknown'}; series=${Object.keys(json.series).join(',')}`);
+    cachedBundles.set(file, json);
+    console.log(`[ApiClient] Bundle ${file} from ${json.generatedAt || 'unknown'}; series=${Object.keys(json.series).join(',')}`);
     return json;
 }

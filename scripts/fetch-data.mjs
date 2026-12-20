@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OUT = join(__dirname, '..', 'public', 'data', 'macro.json');
+const INDIA_OUT = join(__dirname, '..', 'public', 'data', 'india.json');
 
 const REQUIRED_KEYS = [
     'GDP',
@@ -22,6 +23,30 @@ const REQUIRED_KEYS = [
     'SP500',
     'GOLD',
 ];
+
+const INDIA_REQUIRED_KEYS = [
+    'NIFTY50',
+    'GOLD_INR',
+    'REPO',
+    'GDP',
+    'UNRATE',
+    'CPI',
+];
+
+const MONTH_NAMES = {
+    January: '01',
+    February: '02',
+    March: '03',
+    April: '04',
+    May: '05',
+    June: '06',
+    July: '07',
+    August: '08',
+    September: '09',
+    October: '10',
+    November: '11',
+    December: '12',
+};
 
 const TREASURY_COLUMNS = {
     DGS1: '1 Yr',
@@ -37,13 +62,13 @@ const BLS_SERIES = {
 
 const UA = 'Mozilla/5.0 (compatible; EconomyDashboard/1.0; +https://github.com/anirudhhkumarr/economy)';
 
-function loadPreviousSeries() {
-    if (!existsSync(OUT)) return {};
+function loadPreviousSeries(path = OUT) {
+    if (!existsSync(path)) return {};
     try {
-        const parsed = JSON.parse(readFileSync(OUT, 'utf8'));
+        const parsed = JSON.parse(readFileSync(path, 'utf8'));
         return parsed?.series && typeof parsed.series === 'object' ? parsed.series : {};
     } catch (e) {
-        console.warn(`[data] Could not read existing macro.json: ${e.message}`);
+        console.warn(`[data] Could not read existing ${path}: ${e.message}`);
         return {};
     }
 }
@@ -306,6 +331,171 @@ async function fetchGold() {
     throw lastErr || new Error('Gold history unavailable');
 }
 
+/** Fetch all pages of a MoSPI eSankhyiki endpoint. */
+async function fetchMospiPages(baseUrl, pageSize = 20) {
+    const rows = [];
+    for (let page = 1; page <= 50; page += 1) {
+        const sep = baseUrl.includes('?') ? '&' : '?';
+        const json = await fetchJson(`${baseUrl}${sep}limit=${pageSize}&page=${page}`);
+        const batch = json?.data || [];
+        rows.push(...batch);
+        const totalPages = Number(json?.meta_data?.totalPages || 1);
+        if (batch.length === 0 || page >= totalPages) break;
+    }
+    return rows;
+}
+
+/** RBI Repo Rate from BIS WS_CBPOL (monthly back to 1946 + latest daily months). */
+async function fetchBisIndiaPolicyRate() {
+    console.log('[data] IN BIS WS_CBPOL (RBI repo rate)');
+    const parseBisCsv = (csv) => {
+        const lines = csv.trim().split(/\r?\n/);
+        if (lines.length < 2) return {};
+        const header = lines[0].split(',');
+        const timeIdx = header.indexOf('TIME_PERIOD');
+        const valIdx = header.indexOf('OBS_VALUE');
+        if (timeIdx < 0 || valIdx < 0) throw new Error(`Unexpected BIS CSV header: ${lines[0]}`);
+        const map = {};
+        for (let i = 1; i < lines.length; i += 1) {
+            const cols = lines[i].split(',');
+            const period = cols[timeIdx];
+            const raw = cols[valIdx];
+            if (!period || !raw || raw === 'NaN') continue;
+            const num = parseFloat(raw);
+            if (!Number.isNaN(num)) map[period] = num;
+        }
+        return map;
+    };
+
+    const monthlyRaw = parseBisCsv(
+        await fetchText('https://stats.bis.org/api/v1/data/WS_CBPOL/M.IN?format=csv')
+    );
+    const out = {};
+    for (const [period, val] of Object.entries(monthlyRaw)) {
+        if (/^\d{4}-\d{2}$/.test(period)) out[`${period}-01`] = val;
+    }
+
+    try {
+        const dailyRaw = parseBisCsv(
+            await fetchText('https://stats.bis.org/api/v1/data/WS_CBPOL/D.IN?lastNObservations=90&format=csv')
+        );
+        const dailyMonthly = toMonthly(dailyRaw);
+        for (const [mKey, val] of Object.entries(dailyMonthly)) {
+            if (out[mKey] === undefined) out[mKey] = val;
+        }
+    } catch (e) {
+        console.warn(`[data] IN BIS daily supplement failed: ${e.message}`);
+    }
+
+    if (Object.keys(out).length === 0) throw new Error('No BIS WS_CBPOL observations returned for IN');
+    return mergeSorted({}, out);
+}
+
+/** India Quarterly Real GDP (constant price) from MoSPI NAS, splicing 2011-12 onto 2022-23 by fiscal quarter. */
+async function fetchMospiGdp() {
+    console.log('[data] IN MoSPI NAS quarterly Real GDP');
+    const rows = await fetchMospiPages(
+        'https://api.mospi.gov.in/api/nas/getNASData?series=Current&frequency_code=2&indicator_code=5',
+        20
+    );
+    const by22 = {};
+    const by11 = {};
+    for (const row of rows) {
+        const qMatch = String(row.quarter || '').match(/^Q([1-4])$/);
+        const yrMatch = String(row.year || '').match(/^(\d{4})-\d{2}$/);
+        const val = parseFloat(String(row.constant_price || '').replaceAll(',', ''));
+        if (!qMatch || !yrMatch || Number.isNaN(val)) continue;
+        const key = `${row.year}:${row.quarter}`;
+        if (row.base_year === '2022-23') by22[key] = val;
+        else if (row.base_year === '2011-12') by11[key] = val;
+    }
+
+    // Same-quarter splice ratio from 2022-23 overlap avoids artificial jump across the base-year change
+    const qRatio = {};
+    for (const q of ['Q1', 'Q2', 'Q3', 'Q4']) {
+        const k = `2022-23:${q}`;
+        if (by22[k] && by11[k]) qRatio[q] = by22[k] / by11[k];
+    }
+
+    const toIsoQuarter = (fyQuarter) => {
+        const [fy, q] = fyQuarter.split(':');
+        const startYear = Number(fy.slice(0, 4));
+        const qNum = Number(q.slice(1));
+        if (qNum === 1) return `${startYear}-04-01`;
+        if (qNum === 2) return `${startYear}-07-01`;
+        if (qNum === 3) return `${startYear}-10-01`;
+        return `${startYear + 1}-01-01`;
+    };
+
+    const out = {};
+    for (const [k, val] of Object.entries(by11)) {
+        const q = k.split(':')[1];
+        if (!qRatio[q]) continue;
+        out[toIsoQuarter(k)] = Number((val * qRatio[q]).toFixed(2));
+    }
+    for (const [k, val] of Object.entries(by22)) {
+        out[toIsoQuarter(k)] = val;
+    }
+
+    if (Object.keys(out).length === 0) throw new Error('No MoSPI NAS GDP observations returned');
+    return mergeSorted({}, out);
+}
+
+/** India Monthly Unemployment Rate (All India, Person, Rural+Urban, 15+) from MoSPI PLFS. */
+async function fetchMospiUnrate() {
+    console.log('[data] IN MoSPI PLFS monthly unemployment');
+    const rows = await fetchMospiPages(
+        'https://api.mospi.gov.in/api/plfs/getData?indicator_code=3&frequency_code=3&state_code=99&gender_code=3&sector_code=3&age_code=1',
+        100
+    );
+    const out = {};
+    for (const row of rows) {
+        const mm = MONTH_NAMES[row.month];
+        const val = parseFloat(row.value);
+        if (!mm || !row.year || Number.isNaN(val)) continue;
+        out[`${row.year}-${mm}-01`] = val;
+    }
+    if (Object.keys(out).length === 0) throw new Error('No MoSPI PLFS observations returned');
+    return mergeSorted({}, out);
+}
+
+/** India Monthly CPI (All India, Combined, General-Overall, base 2012) from MoSPI. */
+async function fetchMospiCpi() {
+    console.log('[data] IN MoSPI CPI monthly (base 2012)');
+    const rows = await fetchMospiPages(
+        'https://api.mospi.gov.in/api/cpi/getCPIIndex?base_year=2012&state_code=99&sector_code=3&group_code=0',
+        100
+    );
+    const out = {};
+    for (const row of rows) {
+        const mm = MONTH_NAMES[row.month];
+        const val = parseFloat(row.index);
+        if (!mm || !row.year || Number.isNaN(val)) continue;
+        out[`${row.year}-${mm}-01`] = val;
+    }
+    if (Object.keys(out).length === 0) throw new Error('No MoSPI CPI observations returned');
+    return mergeSorted({}, out);
+}
+
+function writeBundle(path, series, errors, requiredKeys) {
+    const missingRequired = requiredKeys.filter((k) => !series[k] || Object.keys(series[k]).length === 0);
+    if (missingRequired.length > 0) {
+        throw new Error(`Missing required series with no fallback (${missingRequired.join(', ')}) for ${path}`);
+    }
+
+    const payload = {
+        generatedAt: new Date().toISOString(),
+        series,
+        errors,
+    };
+
+    const raw = JSON.stringify(payload);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, raw);
+    const kb = (Buffer.byteLength(raw) / 1024).toFixed(1);
+    console.log(`[data] Wrote ${path} (${kb} KB)${errors.length ? ` stale: ${errors.join(', ')}` : ''}`);
+}
+
 function logSeries(key, map, note = '') {
     const dates = Object.keys(map).sort();
     const last = dates[dates.length - 1] || 'none';
@@ -316,7 +506,7 @@ async function main() {
     const now = new Date();
     const currentYear = now.getUTCFullYear();
     const todayIso = now.toISOString().slice(0, 10);
-    const prevSeries = loadPreviousSeries();
+    const prevSeries = loadPreviousSeries(OUT);
     const series = { ...prevSeries };
     const errors = [];
     let refreshedCount = 0;
@@ -382,27 +572,86 @@ async function main() {
         errors.push('GOLD');
     }
 
-    const missingRequired = REQUIRED_KEYS.filter((k) => !series[k] || Object.keys(series[k]).length === 0);
-    if (missingRequired.length > 0) {
-        console.error(`[data] Missing required series with no fallback (${missingRequired.join(', ')}) — aborting without overwriting`);
-        process.exit(1);
-    }
-
     if (refreshedCount === 0) {
-        console.error('[data] No series refreshed — aborting without overwriting');
+        console.error('[data] No US series refreshed — aborting without overwriting');
         process.exit(1);
     }
+    writeBundle(OUT, series, errors, REQUIRED_KEYS);
 
-    const payload = {
-        generatedAt: new Date().toISOString(),
-        series,
-        errors,
-    };
+    // India bundle (100% non-FRED: Yahoo, datasets/gold-prices, BIS, MoSPI eSankhyiki)
+    const prevIndia = loadPreviousSeries(INDIA_OUT);
+    const india = { ...prevIndia };
+    const indiaErrors = [];
+    let indiaRefreshed = 0;
 
-    mkdirSync(dirname(OUT), { recursive: true });
-    writeFileSync(OUT, JSON.stringify(payload));
-    const kb = (Buffer.byteLength(JSON.stringify(payload)) / 1024).toFixed(1);
-    console.log(`[data] Wrote ${OUT} (${kb} KB)${errors.length ? ` stale: ${errors.join(', ')}` : ''}`);
+    try {
+        india.NIFTY50 = await fetchYahoo('^NSEI');
+        logSeries('IN NIFTY50', india.NIFTY50);
+        indiaRefreshed += 1;
+    } catch (e) {
+        console.error(`  ✗ IN NIFTY50: ${e.message}${prevIndia.NIFTY50 ? ' (kept previous)' : ''}`);
+        indiaErrors.push('NIFTY50');
+    }
+
+    try {
+        const usdInr = await fetchYahoo('INR=X');
+        const goldUsd = series.GOLD;
+        const goldInr = {};
+        for (const [date, fx] of Object.entries(usdInr)) {
+            if (goldUsd?.[date] != null) {
+                goldInr[date] = Number((goldUsd[date] * fx).toFixed(2));
+            }
+        }
+        if (Object.keys(goldInr).length === 0) throw new Error('No overlapping GOLD and INR=X months');
+        india.GOLD_INR = mergeSorted({}, goldInr);
+        logSeries('IN GOLD_INR', india.GOLD_INR);
+        indiaRefreshed += 1;
+    } catch (e) {
+        console.error(`  ✗ IN GOLD_INR: ${e.message}${prevIndia.GOLD_INR ? ' (kept previous)' : ''}`);
+        indiaErrors.push('GOLD_INR');
+    }
+
+    try {
+        india.REPO = await fetchBisIndiaPolicyRate();
+        logSeries('IN REPO', india.REPO);
+        indiaRefreshed += 1;
+    } catch (e) {
+        console.error(`  ✗ IN REPO: ${e.message}${prevIndia.REPO ? ' (kept previous)' : ''}`);
+        indiaErrors.push('REPO');
+    }
+
+    try {
+        india.GDP = await fetchMospiGdp();
+        logSeries('IN GDP', india.GDP);
+        indiaRefreshed += 1;
+    } catch (e) {
+        console.error(`  ✗ IN GDP: ${e.message}${prevIndia.GDP ? ' (kept previous)' : ''}`);
+        indiaErrors.push('GDP');
+    }
+
+    try {
+        india.UNRATE = await fetchMospiUnrate();
+        logSeries('IN UNRATE', india.UNRATE);
+        indiaRefreshed += 1;
+    } catch (e) {
+        console.error(`  ✗ IN UNRATE: ${e.message}${prevIndia.UNRATE ? ' (kept previous)' : ''}`);
+        indiaErrors.push('UNRATE');
+    }
+
+    try {
+        india.CPI = await fetchMospiCpi();
+        logSeries('IN CPI', india.CPI);
+        indiaRefreshed += 1;
+    } catch (e) {
+        console.error(`  ✗ IN CPI: ${e.message}${prevIndia.CPI ? ' (kept previous)' : ''}`);
+        indiaErrors.push('CPI');
+    }
+
+    if (indiaRefreshed === 0) {
+        console.error('[data] No India series refreshed — aborting without overwriting');
+        process.exit(1);
+    }
+    writeBundle(INDIA_OUT, india, indiaErrors, INDIA_REQUIRED_KEYS);
 }
 
 main().catch((e) => {

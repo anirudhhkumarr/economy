@@ -10,8 +10,9 @@ describe('macro.json bundle', () => {
     beforeEach(() => {
         clearMacroBundleCache();
         globalThis.fetch = async (url) => {
-            if (String(url).includes('macro.json')) {
-                const file = join(process.cwd(), 'public', 'data', 'macro.json');
+            const match = String(url).match(/data\/([\w-]+\.json)/);
+            if (match) {
+                const file = join(process.cwd(), 'public', 'data', match[1]);
                 const body = readFileSync(file, 'utf8');
                 return new Response(body, {
                     status: 200,
@@ -22,8 +23,7 @@ describe('macro.json bundle', () => {
         };
     });
 
-    it('loads series with expected keys and history depth', async () => {
-        // Clear module-level cache between runs by re-importing isn't needed if first call
+    it('loads US series with expected keys and history depth', async () => {
         const bundle = await loadMacroBundle();
         expect(bundle.series).toBeTruthy();
         expect(Object.keys(bundle.series).length).toBeGreaterThanOrEqual(5);
@@ -41,5 +41,16 @@ describe('macro.json bundle', () => {
 
         expect(bundle.series.FEDFUNDS).toBeTruthy();
         expect(bundle.series.DGS10).toBeTruthy();
+    });
+
+    it('loads India series with expected keys', async () => {
+        const bundle = await loadMacroBundle('india.json');
+        expect(bundle.series).toBeTruthy();
+        for (const key of ['NIFTY50', 'GOLD_INR', 'REPO', 'GDP', 'UNRATE', 'CPI']) {
+            expect(bundle.series[key]).toBeTruthy();
+            expect(Object.keys(bundle.series[key]).length).toBeGreaterThan(10);
+        }
+        const repoDates = Object.keys(bundle.series.REPO).sort();
+        expect(repoDates[0] < '1960-01-01').toBe(true);
     });
 });

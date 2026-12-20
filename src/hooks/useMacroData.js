@@ -1,13 +1,23 @@
 import { useState, useEffect, useMemo } from 'react';
 import { loadMacroBundle, FRED_SERIES } from '../utils/api';
 
-export function useMacroData(filterRange = 'MAX') {
+const DEFAULT_REGION_CONFIG = {
+    file: 'macro.json',
+    expectedKeys: [...Object.keys(FRED_SERIES), 'SP500', 'GOLD'],
+    rateKeys: ['UNRATE', 'FEDFUNDS', 'DGS1', 'DGS5', 'DGS10', 'DGS30'],
+    aggregate1YKeys: ['CPI', 'GDP'],
+    aggregate1MKeys: ['SP500', 'GOLD'],
+};
+
+export function useMacroData(filterRange = 'MAX', regionConfig = DEFAULT_REGION_CONFIG) {
     const [data, setData] = useState({
+        file: null,
         raw: {},
-        timeline: [],
     });
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+
+    const { file, expectedKeys, rateKeys, aggregate1YKeys, aggregate1MKeys } = regionConfig;
 
     useEffect(() => {
         let mounted = true;
@@ -16,21 +26,21 @@ export function useMacroData(filterRange = 'MAX') {
             setLoading(true);
             setError(null);
             try {
-                const bundle = await loadMacroBundle();
+                const bundle = await loadMacroBundle(file);
                 if (!mounted) return;
 
                 const seriesData = bundle.series || {};
                 const missing = bundle.errors?.length
                     ? bundle.errors
-                    : Object.keys(FRED_SERIES).concat(['SP500', 'GOLD']).filter((k) => !seriesData[k]);
+                    : expectedKeys.filter((k) => !seriesData[k]);
 
                 if (Object.keys(seriesData).length === 0) {
-                    setError('Macro data bundle is empty. Rebuild with npm run data.');
+                    setError(`Data bundle ${file} is empty. Rebuild with npm run data.`);
                 } else if (missing.length > 0) {
-                    console.warn(`[MacroData] Incomplete series: ${missing.join(', ')}`);
+                    console.warn(`[MacroData] Incomplete series in ${file}: ${missing.join(', ')}`);
                 }
 
-                setData(prev => ({ ...prev, raw: seriesData }));
+                setData({ file, raw: seriesData });
             } catch (err) {
                 if (mounted) {
                     console.error('[MacroData] Critical Error:', err);
@@ -43,12 +53,12 @@ export function useMacroData(filterRange = 'MAX') {
 
         loadAllData();
         return () => { mounted = false; };
-    }, []);
+    }, [file, expectedKeys]);
 
 
     // Compute transformations dynamically based on raw data and current filterRange
     const timeline = useMemo(() => {
-        if (!data.raw || Object.keys(data.raw).length === 0) return [];
+        if (data.file !== file || !data.raw || Object.keys(data.raw).length === 0) return [];
 
         let minDateStr = '9999-12-31';
         let maxDateStr = '0000-01-01';
@@ -65,7 +75,6 @@ export function useMacroData(filterRange = 'MAX') {
 
         // 1. Build Monthly Interpolated Map
         // We create a map of Month Strings (YYYY-MM) to interpolated values
-        const keys = [...Object.keys(FRED_SERIES), 'SP500', 'GOLD'];
         const monthlyDataMap = new Map();
 
         // Standardize to the 1st of each month for the timeline
@@ -74,7 +83,7 @@ export function useMacroData(filterRange = 'MAX') {
         const endUTC = new Date(maxDateStr + 'T00:00:00Z');
         endUTC.setUTCDate(1);
 
-        keys.forEach(key => {
+        expectedKeys.forEach(key => {
             const series = data.raw[key] || {};
             const dates = Object.keys(series).sort();
             if (dates.length === 0) return;
@@ -92,10 +101,8 @@ export function useMacroData(filterRange = 'MAX') {
                 }
 
                 if (!prevDate && !nextDate) return undefined;
-                // Don't forward-fill before the series begins (avoids fake flat history)
-                if (!prevDate) return undefined;
-                // Hold last known value after the series ends
-                if (!nextDate) return series[prevDate];
+                // Don't forward-fill before the series begins or after it ends
+                if (!prevDate || !nextDate) return undefined;
 
                 const utcA = new Date(prevDate + 'T00:00:00Z');
                 const utcB = new Date(nextDate + 'T00:00:00Z');
@@ -125,9 +132,6 @@ export function useMacroData(filterRange = 'MAX') {
         });
 
         // 2. Continuous Monthly Timeline
-        const AGGREGATE_1Y_SERIES = ['CPI', 'GDP'];
-        const AGGREGATE_1M_SERIES = ['SP500', 'GOLD'];
-        const RATE_SERIES = ['UNRATE', 'FEDFUNDS', 'DGS1', 'DGS5', 'DGS10', 'DGS30'];
         const processedTimeline = [];
 
         let iter = new Date(startUTC);
@@ -138,9 +142,9 @@ export function useMacroData(filterRange = 'MAX') {
 
             const processedDay = { date: dStr };
 
-            // Rates (Unemployment)
-            RATE_SERIES.forEach(key => {
-                processedDay[key] = currentVals[key] || null;
+            // Rates (Unemployment, Policy Rate, Yields)
+            rateKeys.forEach(key => {
+                processedDay[key] = currentVals[key] ?? null;
             });
 
             // 1Y Rolling Return for Aggregates (CPI, GDP)
@@ -149,7 +153,7 @@ export function useMacroData(filterRange = 'MAX') {
             const lookback1YMKey = lookback1YIter.toISOString().split('T')[0].substring(0, 7);
             const past1YVals = monthlyDataMap.get(lookback1YMKey) || {};
 
-            AGGREGATE_1Y_SERIES.forEach(key => {
+            aggregate1YKeys.forEach(key => {
                 const curr = currentVals[key];
                 const past = past1YVals[key];
                 if (curr != null && past != null && past !== 0) {
@@ -160,13 +164,13 @@ export function useMacroData(filterRange = 'MAX') {
                 processedDay[`${key}_raw`] = curr;
             });
 
-            // 1M Rolling Return for Assets (SP500, GOLD)
+            // 1M Rolling Return for Assets
             const lookback1MIter = new Date(iter);
             lookback1MIter.setUTCMonth(lookback1MIter.getUTCMonth() - 1);
             const lookback1MMKey = lookback1MIter.toISOString().split('T')[0].substring(0, 7);
             const past1MVals = monthlyDataMap.get(lookback1MMKey) || {};
 
-            AGGREGATE_1M_SERIES.forEach(key => {
+            aggregate1MKeys.forEach(key => {
                 const curr = currentVals[key];
                 const past = past1MVals[key];
                 if (curr != null && past != null && past !== 0) {
@@ -194,7 +198,7 @@ export function useMacroData(filterRange = 'MAX') {
 
         return processedTimeline.filter(d => d.date >= filterStartDateStr);
 
-    }, [data.raw, filterRange]);
+    }, [data.file, data.raw, file, filterRange, expectedKeys, rateKeys, aggregate1YKeys, aggregate1MKeys]);
 
     return { raw: data.raw, timeline, loading, error };
 }
