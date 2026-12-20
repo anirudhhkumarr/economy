@@ -1,8 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import { useMacroData } from '../hooks/useMacroData';
 import { TimelineChart } from './TimelineChart';
-import { CorrelationPanel } from './CorrelationPanel';
-import { RegressionPanel } from './RegressionPanel';
 
 const SERIES_INFO = {
     SP500: { title: 'S&P 500 (1M Return)', color: '#10b981', type: 'percent', yAxisID: 'y1' },
@@ -19,14 +17,6 @@ const SERIES_INFO = {
 
 const RANGES = ['1Y', '2Y', '5Y', '10Y', '15Y', '20Y', '30Y', '50Y', '100Y', 'MAX'];
 
-const LAG_OPTIONS = [
-    { label: 'None', months: 0 },
-    { label: '1M', months: 1 },
-    { label: '1Y', months: 12 },
-    { label: '2Y', months: 24 },
-    { label: '5Y', months: 60 },
-];
-
 export function Dashboard() {
     // By user request, enable all metrics by default
     const [activeSeries, setActiveSeries] = useState({
@@ -42,38 +32,14 @@ export function Dashboard() {
         DGS30: true,
     });
     const [filterRange, setFilterRange] = useState('10Y');
-    const [lag, setLag] = useState(0);
-    const [regX, setRegX] = useState('FEDFUNDS');
-    const [regY, setRegY] = useState('SP500');
 
     const { timeline, loading, error } = useMacroData(filterRange);
-
-    const activeKeys = useMemo(
-        () => Object.keys(activeSeries).filter((key) => activeSeries[key]),
-        [activeSeries]
-    );
-
-    // Resolve axes to currently enabled metrics without cascading setState in effects
-    const resolvedRegX = useMemo(() => {
-        if (activeKeys.includes(regX)) return regX;
-        return activeKeys.find((k) => k !== regY) || activeKeys[0] || regX;
-    }, [activeKeys, regX, regY]);
-
-    const resolvedRegY = useMemo(() => {
-        if (activeKeys.includes(regY) && regY !== resolvedRegX) return regY;
-        return activeKeys.find((k) => k !== resolvedRegX) || activeKeys[0] || regY;
-    }, [activeKeys, regY, resolvedRegX]);
 
     const toggleSeries = (key) => {
         setActiveSeries(prev => ({
             ...prev,
             [key]: !prev[key]
         }));
-    };
-
-    const setRegAxes = (x, y) => {
-        setRegX(x);
-        setRegY(y);
     };
 
     if (loading) {
@@ -150,36 +116,6 @@ export function Dashboard() {
                         );
                     })}
                 </div>
-
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                    <span style={{ fontWeight: 600, color: 'var(--text-muted)', minWidth: '70px' }}>Lag:</span>
-                    {LAG_OPTIONS.map(({ label, months }) => {
-                        const isActive = lag === months;
-                        return (
-                            <button
-                                key={label}
-                                onClick={() => setLag(months)}
-                                style={{
-                                    background: isActive ? `rgba(167, 139, 250, 0.2)` : 'rgba(255,255,255,0.05)',
-                                    border: `1px solid ${isActive ? 'rgba(167, 139, 250, 0.8)' : 'rgba(255,255,255,0.1)'}`,
-                                    color: isActive ? '#a78bfa' : 'var(--text-muted)',
-                                    padding: '4px 12px',
-                                    borderRadius: '6px',
-                                    cursor: 'pointer',
-                                    fontWeight: isActive ? 600 : 400,
-                                    fontSize: '0.85rem',
-                                    transition: 'all 0.2s ease',
-                                }}
-                                className="hover-lift"
-                            >
-                                {label}
-                            </button>
-                        );
-                    })}
-                    <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '0.25rem' }}>
-                        (correlation & regression · monthly periods)
-                    </span>
-                </div>
             </div>
 
             <main className="charts-grid-full">
@@ -188,22 +124,6 @@ export function Dashboard() {
                     activeSeries={activeSeries}
                     seriesInfo={SERIES_INFO}
                     filterRange={filterRange}
-                />
-                <CorrelationPanel
-                    timeline={timeline}
-                    activeSeries={activeSeries}
-                    seriesInfo={SERIES_INFO}
-                    lag={lag}
-                    onPickRegression={setRegAxes}
-                />
-                <RegressionPanel
-                    timeline={timeline}
-                    activeSeries={activeSeries}
-                    seriesInfo={SERIES_INFO}
-                    lag={lag}
-                    xKey={resolvedRegX}
-                    yKey={resolvedRegY}
-                    onAxesChange={setRegAxes}
                 />
             </main>
         </div>
