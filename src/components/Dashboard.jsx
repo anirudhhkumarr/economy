@@ -3,7 +3,6 @@ import { useMacroData } from '../hooks/useMacroData';
 import { TimelineChart } from './TimelineChart';
 import { CorrelationPanel } from './CorrelationPanel';
 import { RegressionPanel } from './RegressionPanel';
-import { Activity } from 'lucide-react';
 
 const SERIES_INFO = {
     SP500: { title: 'S&P 500 (1M Return)', color: '#10b981', type: 'percent', yAxisID: 'y1' },
@@ -97,16 +96,6 @@ export function Dashboard() {
 
     return (
         <div className="dashboard-container" style={{ maxWidth: '100%' }}>
-            <header className="dashboard-header glassmorphism">
-                <div className="logo-group">
-                    <Activity className="brand-icon pulse" />
-                    <h1 className="brand-name">US Economy Pulse</h1>
-                </div>
-                <div className="header-meta">
-                    <span className="live-indicator"><span className="dot"></span> Live Data</span>
-                </div>
-            </header>
-
             <div className="controls-ribbon glassmorphism" style={{ padding: '1.5rem', marginBottom: '2rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>
                     <span style={{ fontWeight: 600, color: 'var(--text-muted)', minWidth: '70px' }}>Metrics:</span>

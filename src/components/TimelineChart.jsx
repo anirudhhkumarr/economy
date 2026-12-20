@@ -51,7 +51,7 @@ export function TimelineChart({ data, activeSeries, seriesInfo }) {
         });
 
     const chartData = {
-        labels: data.map(d => new Date(d.date).toLocaleDateString('en-US', { month: 'short', year: '2-digit' })),
+        labels: data.map(d => new Date(`${d.date}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' })),
         datasets
     };
 
