@@ -28,6 +28,7 @@ const INDIA_REQUIRED_KEYS = [
     'NIFTY50',
     'GOLD_INR',
     'REPO',
+    'GSEC10',
     'GDP',
     'UNRATE',
     'CPI',
@@ -441,39 +442,88 @@ async function fetchMospiGdp() {
     return mergeSorted({}, out);
 }
 
-/** India Monthly Unemployment Rate (All India, Person, Rural+Urban, 15+) from MoSPI PLFS. */
+/** India 10Y Government Bond Yield (monthly back to Dec 2011) from OECD SDMX DF_FINMARK. */
+async function fetchOecdIndiaGsec10() {
+    console.log('[data] IN OECD SDMX 10Y G-Sec yield');
+    const csv = await fetchText(
+        'https://sdmx.oecd.org/public/rest/data/OECD.SDD.STES,DSD_STES@DF_FINMARK,4.0/IND.M.IRLT.PA._Z._Z._Z._Z.N?format=csvfile&startPeriod=1990-01'
+    );
+    const lines = csv.trim().split(/\r?\n/);
+    if (lines.length < 2) throw new Error('Empty OECD DF_FINMARK CSV response');
+    const header = lines[0].split(',');
+    const timeIdx = header.indexOf('TIME_PERIOD');
+    const valIdx = header.indexOf('OBS_VALUE');
+    if (timeIdx < 0 || valIdx < 0) throw new Error(`Unexpected OECD CSV header: ${lines[0]}`);
+    const out = {};
+    for (let i = 1; i < lines.length; i += 1) {
+        const cols = lines[i].split(',');
+        const period = cols[timeIdx];
+        const val = parseFloat(cols[valIdx]);
+        if (!/^\d{4}-\d{2}$/.test(period || '') || Number.isNaN(val)) continue;
+        out[`${period}-01`] = val;
+    }
+    if (Object.keys(out).length === 0) throw new Error('No OECD India 10Y yield observations returned');
+    return mergeSorted({}, out);
+}
+
+/** India Unemployment Rate (All India, Person, Rural+Urban, 15+, CWS) from MoSPI PLFS (annual back to 2022 + monthly from Apr 2025). */
 async function fetchMospiUnrate() {
-    console.log('[data] IN MoSPI PLFS monthly unemployment');
-    const rows = await fetchMospiPages(
+    console.log('[data] IN MoSPI PLFS unemployment (annual CWS backfill + monthly)');
+    const monthlyRows = await fetchMospiPages(
         'https://api.mospi.gov.in/api/plfs/getData?indicator_code=3&frequency_code=3&state_code=99&gender_code=3&sector_code=3&age_code=1',
         100
     );
     const out = {};
-    for (const row of rows) {
+    for (const row of monthlyRows) {
         const mm = MONTH_NAMES[row.month];
         const val = parseFloat(row.value);
         if (!mm || !row.year || Number.isNaN(val)) continue;
         out[`${row.year}-${mm}-01`] = val;
     }
+    const monthlyDates = Object.keys(out).sort();
+    const firstMonthlyYear = monthlyDates.length > 0 ? Number(monthlyDates[0].slice(0, 4)) : Infinity;
+
+    try {
+        const annualRows = await fetchMospiPages(
+            'https://api.mospi.gov.in/api/plfs/getData?indicator_code=3&frequency_code=1&state_code=99&gender_code=3&sector_code=3&age_code=1',
+            100
+        );
+        for (const row of annualRows) {
+            if (row.weekly_status !== 'CWS') continue;
+            if (row.religion || row.socialGroup || row.General_Education) continue;
+            const yrMatch = String(row.year || '').match(/(\d{4})/);
+            const val = parseFloat(row.value);
+            if (!yrMatch || Number.isNaN(val)) continue;
+            const year = Number(yrMatch[1]);
+            // Use official annual CWS only for years before the monthly PLFS series begins
+            if (year < firstMonthlyYear) out[`${year}-07-01`] = val;
+        }
+    } catch (e) {
+        console.warn(`[data] IN PLFS annual backfill failed: ${e.message}`);
+    }
+
     if (Object.keys(out).length === 0) throw new Error('No MoSPI PLFS observations returned');
     return mergeSorted({}, out);
 }
 
-/** India Monthly CPI (All India, Combined, General-Overall, base 2012) from MoSPI. */
+/** India Monthly CPI (All India, Combined, CPI General, base 2024=100) from MoSPI getCPIData (Back + Current). */
 async function fetchMospiCpi() {
-    console.log('[data] IN MoSPI CPI monthly (base 2012)');
-    const rows = await fetchMospiPages(
-        'https://api.mospi.gov.in/api/cpi/getCPIIndex?base_year=2012&state_code=99&sector_code=3&group_code=0',
-        100
-    );
+    console.log('[data] IN MoSPI CPI monthly (base 2024, Back + Current)');
     const out = {};
-    for (const row of rows) {
-        const mm = MONTH_NAMES[row.month];
-        const val = parseFloat(row.index);
-        if (!mm || !row.year || Number.isNaN(val)) continue;
-        out[`${row.year}-${mm}-01`] = val;
+    for (const series of ['Back', 'Current']) {
+        const rows = await fetchMospiPages(
+            `https://api.mospi.gov.in/api/cpi/getCPIData?base_year=2024&series=${series}&state_code=1&sector_code=3&division_code=0`,
+            100
+        );
+        for (const row of rows) {
+            if (row.division !== 'CPI (General)' || row.group || row.class || row.sub_class || row.item) continue;
+            const mm = MONTH_NAMES[row.month];
+            const val = parseFloat(row.index);
+            if (!mm || !row.year || Number.isNaN(val)) continue;
+            out[`${row.year}-${mm}-01`] = val;
+        }
     }
-    if (Object.keys(out).length === 0) throw new Error('No MoSPI CPI observations returned');
+    if (Object.keys(out).length === 0) throw new Error('No MoSPI CPI 2024 observations returned');
     return mergeSorted({}, out);
 }
 
@@ -618,6 +668,15 @@ async function main() {
     } catch (e) {
         console.error(`  ✗ IN REPO: ${e.message}${prevIndia.REPO ? ' (kept previous)' : ''}`);
         indiaErrors.push('REPO');
+    }
+
+    try {
+        india.GSEC10 = await fetchOecdIndiaGsec10();
+        logSeries('IN GSEC10', india.GSEC10);
+        indiaRefreshed += 1;
+    } catch (e) {
+        console.error(`  ✗ IN GSEC10: ${e.message}${prevIndia.GSEC10 ? ' (kept previous)' : ''}`);
+        indiaErrors.push('GSEC10');
     }
 
     try {

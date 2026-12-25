@@ -22,6 +22,7 @@ const INDIA_SERIES_INFO = {
     CPI: { title: 'Inflation Rate (YoY)', color: '#f59e0b', type: 'percent', yAxisID: 'y' },
     GDP: { title: 'Real GDP Growth (YoY)', color: '#3b82f6', type: 'percent', yAxisID: 'y' },
     REPO: { title: 'RBI Repo Rate', color: '#8b5cf6', type: 'percent', yAxisID: 'y' },
+    GSEC10: { title: '10Y G-Sec Yield', color: '#0ea5e9', type: 'percent', yAxisID: 'y' },
 };
 
 const REGIONS = {
@@ -39,10 +40,9 @@ const REGIONS = {
         file: 'india.json',
         seriesInfo: INDIA_SERIES_INFO,
         expectedKeys: Object.keys(INDIA_SERIES_INFO),
-        rateKeys: ['UNRATE', 'REPO'],
+        rateKeys: ['UNRATE', 'REPO', 'GSEC10'],
         aggregate1YKeys: ['CPI', 'GDP'],
         aggregate1MKeys: ['NIFTY50', 'GOLD_INR'],
-        note: 'Non-FRED sources · CPI thru Dec 2025 (2012 base) · PLFS monthly from Apr 2025 · G-Sec yields unavailable keyless',
     },
 };
 
@@ -120,11 +120,6 @@ export function Dashboard() {
                             </button>
                         );
                     })}
-                    {regionConfig.note ? (
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginLeft: '0.5rem' }}>
-                            {regionConfig.note}
-                        </span>
-                    ) : null}
                 </div>
 
                 <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'center' }}>

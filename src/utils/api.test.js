@@ -46,11 +46,14 @@ describe('macro.json bundle', () => {
     it('loads India series with expected keys', async () => {
         const bundle = await loadMacroBundle('india.json');
         expect(bundle.series).toBeTruthy();
-        for (const key of ['NIFTY50', 'GOLD_INR', 'REPO', 'GDP', 'UNRATE', 'CPI']) {
+        for (const key of ['NIFTY50', 'GOLD_INR', 'REPO', 'GSEC10', 'GDP', 'UNRATE', 'CPI']) {
             expect(bundle.series[key]).toBeTruthy();
             expect(Object.keys(bundle.series[key]).length).toBeGreaterThan(10);
         }
         const repoDates = Object.keys(bundle.series.REPO).sort();
         expect(repoDates[0] < '1960-01-01').toBe(true);
+        const cpiDates = Object.keys(bundle.series.CPI).sort();
+        expect(cpiDates[cpiDates.length - 1] >= '2026-01-01').toBe(true);
+        expect(Object.keys(bundle.series.GSEC10).length).toBeGreaterThan(100);
     });
 });
