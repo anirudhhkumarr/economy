@@ -163,14 +163,17 @@ async function fetchBlsRecent(currentYear, lookbackYears = 2) {
     const url = 'https://api.bls.gov/publicAPI/v2/timeseries/data/';
     console.log(`[data] BLS ${Object.values(BLS_SERIES).join(', ')} (${startyear}-${endyear})`);
 
+    const payload = {
+        seriesid: Object.values(BLS_SERIES),
+        startyear,
+        endyear,
+    };
+    if (process.env.BLS_API_KEY) payload.registrationkey = process.env.BLS_API_KEY;
+
     const json = await fetchJson(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            seriesid: Object.values(BLS_SERIES),
-            startyear,
-            endyear,
-        }),
+        body: JSON.stringify(payload),
     });
 
     if (json?.status !== 'REQUEST_SUCCEEDED') {

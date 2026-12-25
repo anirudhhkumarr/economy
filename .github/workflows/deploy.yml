@@ -35,6 +35,8 @@ jobs:
       - name: Lint
         run: npm run lint -- --max-warnings 0
       - name: Build
+        env:
+          BLS_API_KEY: ${{ secrets.BLS_API_KEY }}
         run: npm run build
       - name: Setup Pages
         uses: actions/configure-pages@v5
