@@ -199,27 +199,6 @@ async function fetchBlsRecent(currentYear, lookbackYears = 2) {
     return result;
 }
 
-/** Keyless FRED CSV fallback for BLS series (default fetch headers avoid Akamai bot-block on browser UA). */
-async function fetchFredCsvSeries(seriesId) {
-    const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${encodeURIComponent(seriesId)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
-    const csv = await res.text();
-    const lines = csv.trim().split(/\r?\n/);
-    if (lines.length < 2 || lines[0].startsWith('<')) {
-        throw new Error(`Unexpected response from FRED CSV for ${seriesId}`);
-    }
-    const out = {};
-    for (let i = 1; i < lines.length; i += 1) {
-        const [date, raw] = lines[i].split(',');
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !raw || raw === '.') continue;
-        const val = parseFloat(raw);
-        if (!Number.isNaN(val)) out[date] = val;
-    }
-    if (Object.keys(out).length === 0) throw new Error(`No rows returned by FRED CSV for ${seriesId}`);
-    return mergeSorted({}, out);
-}
-
 /** Monthly Effective Federal Funds Rate (calendar-day weighted avg, matching FRED FEDFUNDS) via NY Fed. */
 async function fetchNyFedEffr(startYear, endDateStr) {
     // Pull slightly before Jan 1 so weekends/holidays at the start of startYear carry a valid prior rate
@@ -636,19 +615,8 @@ async function main() {
             refreshedCount += 1;
         }
     } catch (e) {
-        console.warn(`  ✗ BLS (UNRATE, CPI): ${e.message} — trying FRED CSV fallback`);
-        const fredFallbacks = { UNRATE: 'UNRATE', CPI: 'CPIAUCSL' };
-        for (const [key, fredId] of Object.entries(fredFallbacks)) {
-            try {
-                const updates = await fetchFredCsvSeries(fredId);
-                series[key] = mergeSorted(prevSeries[key], updates);
-                logSeries(key, series[key], '(FRED CSV)');
-                refreshedCount += 1;
-            } catch (fe) {
-                console.error(`  ✗ ${key} fallback (${fredId}): ${fe.message}${prevSeries[key] ? ' (kept previous)' : ''}`);
-                errors.push(key);
-            }
-        }
+        console.error(`  ✗ BLS (UNRATE, CPI): ${e.message}${prevSeries.UNRATE && prevSeries.CPI ? ' (kept previous)' : ''}`);
+        errors.push('UNRATE', 'CPI');
     }
 
     try {
