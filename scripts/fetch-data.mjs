@@ -305,35 +305,20 @@ async function fetchYahoo(symbol) {
 }
 
 async function fetchGold() {
-    const sources = [
-        'https://raw.githubusercontent.com/datasets/gold-prices/master/data/monthly.csv',
-        'https://cdn.jsdelivr.net/gh/datasets/gold-prices@master/data/monthly.csv',
-    ];
+    const url = 'https://raw.githubusercontent.com/datasets/gold-prices/master/data/monthly.csv';
     console.log('[data] Gold monthly');
-    let out = null;
-    let lastErr;
-    for (const url of sources) {
-        try {
-            const csv = await fetchText(url);
-            const lines = csv.trim().split(/\r?\n/);
-            const parsed = {};
-            for (let i = 1; i < lines.length; i += 1) {
-                const [month, price] = lines[i].split(',');
-                if (!month || !price) continue;
-                const date = month.length === 7 ? `${month}-01` : month;
-                const num = parseFloat(price);
-                if (!Number.isNaN(num)) parsed[date] = num;
-            }
-            if (Object.keys(parsed).length > 0) {
-                out = mergeSorted({}, parsed);
-                break;
-            }
-        } catch (e) {
-            lastErr = e;
-            console.warn(`[data] Gold source failed: ${e.message}`);
-        }
+    const csv = await fetchText(url);
+    const lines = csv.trim().split(/\r?\n/);
+    const parsed = {};
+    for (let i = 1; i < lines.length; i += 1) {
+        const [month, price] = lines[i].split(',');
+        if (!month || !price) continue;
+        const date = month.length === 7 ? `${month}-01` : month;
+        const num = parseFloat(price);
+        if (!Number.isNaN(num)) parsed[date] = num;
     }
-    if (!out) throw lastErr || new Error('Gold history unavailable');
+    if (Object.keys(parsed).length === 0) throw new Error('Gold history unavailable');
+    const out = mergeSorted({}, parsed);
 
     // Extend past the latest datasets/gold-prices month using Yahoo GC=F MoM ratio to avoid a level jump
     try {
@@ -583,10 +568,10 @@ function writeBundle(path, series, errors, requiredKeys) {
     console.log(`[data] Wrote ${path} (${kb} KB)${errors.length ? ` stale: ${errors.join(', ')}` : ''}`);
 }
 
-function logSeries(key, map, note = '') {
+function logSeries(key, map) {
     const dates = Object.keys(map).sort();
     const last = dates[dates.length - 1] || 'none';
-    console.log(`  → ${key}: ${dates.length} pts (latest ${last})${note ? ` ${note}` : ''}`);
+    console.log(`  → ${key}: ${dates.length} pts (latest ${last})`);
 }
 
 async function main() {

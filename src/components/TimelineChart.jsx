@@ -5,10 +5,7 @@ import {
     LinearScale,
     PointElement,
     LineElement,
-    Title,
     Tooltip,
-    Legend,
-    Filler
 } from 'chart.js';
 
 ChartJS.register(
@@ -16,10 +13,7 @@ ChartJS.register(
     LinearScale,
     PointElement,
     LineElement,
-    Title,
     Tooltip,
-    Legend,
-    Filler
 );
 
 export function TimelineChart({ data, activeSeries, seriesInfo }) {
@@ -30,14 +24,10 @@ export function TimelineChart({ data, activeSeries, seriesInfo }) {
         .map(key => {
             const info = seriesInfo[key];
 
-            // Directly use the unified percentage/rate values
-            const dataPoints = data.map(d => d[key]);
-
             return {
                 label: info.title,
-                data: dataPoints,
+                data: data.map(d => d[key]),
                 borderColor: info.color,
-                backgroundColor: `${info.color}11`,
                 fill: false,
                 tension: 0.4, // Smoother Bezier curves (addresses "boxy step" feedback)
                 spanGaps: true,

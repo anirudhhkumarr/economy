@@ -100,7 +100,6 @@ export function useMacroData(filterRange = 'MAX', regionConfig = DEFAULT_REGION_
                     if (d > targetDateStr && !nextDate) nextDate = d;
                 }
 
-                if (!prevDate && !nextDate) return undefined;
                 // Don't forward-fill before the series begins or after it ends
                 if (!prevDate || !nextDate) return undefined;
 
@@ -161,7 +160,6 @@ export function useMacroData(filterRange = 'MAX', regionConfig = DEFAULT_REGION_
                 } else {
                     processedDay[key] = null;
                 }
-                processedDay[`${key}_raw`] = curr;
             });
 
             // 1M Rolling Return for Assets
@@ -178,7 +176,6 @@ export function useMacroData(filterRange = 'MAX', regionConfig = DEFAULT_REGION_
                 } else {
                     processedDay[key] = null;
                 }
-                processedDay[`${key}_raw`] = curr;
             });
 
             processedTimeline.push(processedDay);
@@ -191,7 +188,7 @@ export function useMacroData(filterRange = 'MAX', regionConfig = DEFAULT_REGION_
             const yearsToSubtract = parseInt(filterRange.replace('Y', ''));
             if (!isNaN(yearsToSubtract)) {
                 const d = new Date();
-                d.setFullYear(d.getFullYear() - yearsToSubtract);
+                d.setUTCFullYear(d.getUTCFullYear() - yearsToSubtract);
                 filterStartDateStr = d.toISOString().split('T')[0];
             }
         }
