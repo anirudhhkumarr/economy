@@ -199,6 +199,27 @@ async function fetchBlsRecent(currentYear, lookbackYears = 2) {
     return result;
 }
 
+/** Keyless FRED CSV fallback for BLS series (default fetch headers avoid Akamai bot-block on browser UA). */
+async function fetchFredCsvSeries(seriesId) {
+    const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${encodeURIComponent(seriesId)}`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText} for ${url}`);
+    const csv = await res.text();
+    const lines = csv.trim().split(/\r?\n/);
+    if (lines.length < 2 || lines[0].startsWith('<')) {
+        throw new Error(`Unexpected response from FRED CSV for ${seriesId}`);
+    }
+    const out = {};
+    for (let i = 1; i < lines.length; i += 1) {
+        const [date, raw] = lines[i].split(',');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || !raw || raw === '.') continue;
+        const val = parseFloat(raw);
+        if (!Number.isNaN(val)) out[date] = val;
+    }
+    if (Object.keys(out).length === 0) throw new Error(`No rows returned by FRED CSV for ${seriesId}`);
+    return mergeSorted({}, out);
+}
+
 /** Monthly Effective Federal Funds Rate (calendar-day weighted avg, matching FRED FEDFUNDS) via NY Fed. */
 async function fetchNyFedEffr(startYear, endDateStr) {
     // Pull slightly before Jan 1 so weekends/holidays at the start of startYear carry a valid prior rate
@@ -310,26 +331,63 @@ async function fetchGold() {
         'https://cdn.jsdelivr.net/gh/datasets/gold-prices@master/data/monthly.csv',
     ];
     console.log('[data] Gold monthly');
+    let out = null;
     let lastErr;
     for (const url of sources) {
         try {
             const csv = await fetchText(url);
             const lines = csv.trim().split(/\r?\n/);
-            const out = {};
+            const parsed = {};
             for (let i = 1; i < lines.length; i += 1) {
                 const [month, price] = lines[i].split(',');
                 if (!month || !price) continue;
                 const date = month.length === 7 ? `${month}-01` : month;
                 const num = parseFloat(price);
-                if (!Number.isNaN(num)) out[date] = num;
+                if (!Number.isNaN(num)) parsed[date] = num;
             }
-            if (Object.keys(out).length > 0) return out;
+            if (Object.keys(parsed).length > 0) {
+                out = mergeSorted({}, parsed);
+                break;
+            }
         } catch (e) {
             lastErr = e;
             console.warn(`[data] Gold source failed: ${e.message}`);
         }
     }
-    throw lastErr || new Error('Gold history unavailable');
+    if (!out) throw lastErr || new Error('Gold history unavailable');
+
+    // Extend past the latest datasets/gold-prices month using Yahoo GC=F MoM ratio to avoid a level jump
+    try {
+        const res = await fetchResponse(
+            'https://query1.finance.yahoo.com/v8/finance/chart/GC%3DF?range=6mo&interval=1d'
+        );
+        const result = (await res.json())?.chart?.result?.[0];
+        const quotes = result?.indicators?.quote?.[0];
+        const timestamps = result?.timestamp || [];
+        const gcDaily = {};
+        timestamps.forEach((ts, i) => {
+            const price = quotes?.close?.[i];
+            if (price == null) return;
+            const date = new Date((ts + 43200) * 1000).toISOString().slice(0, 10);
+            gcDaily[date] = price;
+        });
+        const gcMonthly = toMonthly(gcDaily);
+        const baseDates = Object.keys(out).sort();
+        const lastBaseDate = baseDates[baseDates.length - 1];
+        const gcDates = Object.keys(gcMonthly).sort();
+        let prevGcDate = lastBaseDate;
+        for (const d of gcDates) {
+            if (d <= lastBaseDate) continue;
+            if (gcMonthly[prevGcDate] && out[prevGcDate]) {
+                out[d] = Number((out[prevGcDate] * (gcMonthly[d] / gcMonthly[prevGcDate])).toFixed(2));
+                prevGcDate = d;
+            }
+        }
+    } catch (e) {
+        console.warn(`[data] Gold GC=F supplement failed: ${e.message}`);
+    }
+
+    return mergeSorted({}, out);
 }
 
 /** Fetch all pages of a MoSPI eSankhyiki endpoint. */
@@ -578,8 +636,19 @@ async function main() {
             refreshedCount += 1;
         }
     } catch (e) {
-        console.error(`  ✗ BLS (UNRATE, CPI): ${e.message}${prevSeries.UNRATE && prevSeries.CPI ? ' (kept previous)' : ''}`);
-        errors.push('UNRATE', 'CPI');
+        console.warn(`  ✗ BLS (UNRATE, CPI): ${e.message} — trying FRED CSV fallback`);
+        const fredFallbacks = { UNRATE: 'UNRATE', CPI: 'CPIAUCSL' };
+        for (const [key, fredId] of Object.entries(fredFallbacks)) {
+            try {
+                const updates = await fetchFredCsvSeries(fredId);
+                series[key] = mergeSorted(prevSeries[key], updates);
+                logSeries(key, series[key], '(FRED CSV)');
+                refreshedCount += 1;
+            } catch (fe) {
+                console.error(`  ✗ ${key} fallback (${fredId}): ${fe.message}${prevSeries[key] ? ' (kept previous)' : ''}`);
+                errors.push(key);
+            }
+        }
     }
 
     try {
