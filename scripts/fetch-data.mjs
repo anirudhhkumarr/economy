@@ -17,6 +17,7 @@ const REQUIRED_KEYS = [
     'CPI',
     'FEDFUNDS',
     'DGS1',
+    'DGS2',
     'DGS5',
     'DGS10',
     'DGS30',
@@ -51,6 +52,7 @@ const MONTH_NAMES = {
 
 const TREASURY_COLUMNS = {
     DGS1: '1 Yr',
+    DGS2: '2 Yr',
     DGS5: '5 Yr',
     DGS10: '10 Yr',
     DGS30: '30 Yr',
@@ -241,9 +243,9 @@ async function fetchNyFedEffr(startYear, endDateStr) {
     return out;
 }
 
-/** Daily Treasury Par Yield Curve Rates (1Y, 5Y, 10Y, 30Y) -> monthly last observation. */
+/** Daily Treasury Par Yield Curve Rates (1Y, 2Y, 5Y, 10Y, 30Y) -> monthly last observation. */
 async function fetchTreasuryYields(years) {
-    const daily = { DGS1: {}, DGS5: {}, DGS10: {}, DGS30: {} };
+    const daily = { DGS1: {}, DGS2: {}, DGS5: {}, DGS10: {}, DGS30: {} };
 
     for (const year of years) {
         const url = `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${year}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${year}&page&_format=csv`;

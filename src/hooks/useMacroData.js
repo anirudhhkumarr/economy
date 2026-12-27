@@ -4,7 +4,7 @@ import { loadMacroBundle, FRED_SERIES } from '../utils/api';
 const DEFAULT_REGION_CONFIG = {
     file: 'macro.json',
     expectedKeys: [...Object.keys(FRED_SERIES), 'SP500', 'GOLD'],
-    rateKeys: ['UNRATE', 'FEDFUNDS', 'DGS1', 'DGS5', 'DGS10', 'DGS30'],
+    rateKeys: ['UNRATE', 'FEDFUNDS', 'DGS1', 'DGS2', 'DGS5', 'DGS10', 'DGS30'],
     aggregate1YKeys: ['CPI', 'GDP'],
     aggregate1MKeys: ['SP500', 'GOLD'],
 };

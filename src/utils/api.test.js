@@ -40,6 +40,9 @@ describe('macro.json bundle', () => {
         expect(goldDates[0] < '1950-01-01').toBe(true);
 
         expect(bundle.series.FEDFUNDS).toBeTruthy();
+        expect(bundle.series.DGS2).toBeTruthy();
+        const dgs2Dates = Object.keys(bundle.series.DGS2).sort();
+        expect(dgs2Dates[0] < '1980-01-01').toBe(true);
         expect(bundle.series.DGS10).toBeTruthy();
     });
 

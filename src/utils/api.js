@@ -4,6 +4,7 @@ export const FRED_SERIES = {
     CPI: 'CPIAUCSL',
     FEDFUNDS: 'FEDFUNDS',
     DGS1: 'DGS1',
+    DGS2: 'DGS2',
     DGS5: 'DGS5',
     DGS10: 'DGS10',
     DGS30: 'DGS30',
